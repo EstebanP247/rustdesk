@@ -804,6 +804,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
     final List<Widget> toolbarItems = [];
     toolbarItems.add(_PinMenu(state: widget.state));
+    // Quick buttons: fit to this screen, more FPS, better quality.
+    if (widget.ffi.connType == ConnType.defaultConn) {
+      toolbarItems.add(_QuickModeButtons(
+        id: widget.id,
+        ffi: widget.ffi,
+        isHorizontal: isHorizontal,
+      ));
+    }
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
@@ -953,6 +961,166 @@ class _PinMenu extends StatelessWidget {
         hoverColor: state.pin
             ? _ToolbarTheme.hoverBlueColor
             : _ToolbarTheme.hoverInactiveColor,
+      ),
+    );
+  }
+}
+
+/// One-press buttons for the modes used most. Both image modes keep the custom
+/// quality setting, because the preset ones ("Good image quality", "Optimize
+/// reaction time") drop the session to 30 FPS.
+class _QuickModeButtons extends StatefulWidget {
+  final String id;
+  final FFI ffi;
+  final bool isHorizontal;
+  const _QuickModeButtons({
+    Key? key,
+    required this.id,
+    required this.ffi,
+    required this.isHorizontal,
+  }) : super(key: key);
+
+  @override
+  State<_QuickModeButtons> createState() => _QuickModeButtonsState();
+}
+
+class _QuickModeButtonsState extends State<_QuickModeButtons> {
+  static const int _fastQuality = 50;
+  static const int _sharpQuality = 150;
+
+  bool _adaptive = false;
+  // The custom quality in use, or null when another image mode is selected.
+  int? _quality;
+
+  SessionID get _sessionId => widget.ffi.sessionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final style = await bind.sessionGetViewStyle(sessionId: _sessionId);
+    final mode = await bind.sessionGetImageQuality(sessionId: _sessionId);
+    final quality =
+        await bind.sessionGetCustomImageQuality(sessionId: _sessionId);
+    if (!mounted) return;
+    setState(() {
+      _adaptive = style == kRemoteViewStyleAdaptive;
+      _quality = mode == kRemoteImageQualityCustom &&
+              quality != null &&
+              quality.isNotEmpty
+          ? quality[0]
+          : null;
+    });
+  }
+
+  Future<void> _fitToScreen() async {
+    await bind.sessionSetViewStyle(
+        sessionId: _sessionId, value: kRemoteViewStyleAdaptive);
+    await widget.ffi.canvasModel.updateViewStyle();
+    await _refresh();
+  }
+
+  Future<void> _setImageMode(int quality) async {
+    // Same limits as customImageQualityDialog: a relayed session on the public
+    // server gets neither a higher FPS nor a quality above 100.
+    bool? direct;
+    try {
+      direct = ConnectionTypeState.find(widget.id).direct.value ==
+          ConnectionType.strDirect;
+    } catch (_) {}
+    final limited = await bind.mainIsUsingPublicServer() && direct != true;
+    final value =
+        limited && quality > kMaxQuality ? kMaxQuality.toInt() : quality;
+    await bind.sessionSetCustomImageQuality(
+        sessionId: _sessionId, value: value);
+    if (!limited) {
+      await bind.sessionSetCustomFps(
+          sessionId: _sessionId, fps: kMaxFps.toInt());
+    }
+    await _refresh();
+  }
+
+  Widget _button({
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required bool active,
+    required VoidCallback onPressed,
+    required double width,
+  }) {
+    final color = active ? Colors.green[700]! : _ToolbarTheme.blueColor;
+    final hoverColor =
+        active ? Colors.green[800]! : _ToolbarTheme.hoverBlueColor;
+    return _IconMenuButton(
+      tooltip: tooltip,
+      color: color,
+      hoverColor: hoverColor,
+      onPressed: onPressed,
+      width: widget.isHorizontal ? width : null,
+      icon: SizedBox(
+        width: widget.isHorizontal ? width : _ToolbarTheme.buttonSize,
+        height: _ToolbarTheme.buttonSize,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: Colors.white, size: 18),
+            if (widget.isHorizontal) ...[
+              const SizedBox(width: 5),
+              Text(
+                label,
+                maxLines: 1,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  height: 1.1,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quality = _quality;
+    return MouseRegion(
+      // The menus can change these settings too, so read them again.
+      onEnter: (_) => _refresh(),
+      child: Flex(
+        direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _button(
+            icon: Icons.fit_screen,
+            label: 'Adaptar',
+            tooltip: 'Adaptar a esta pantalla',
+            active: _adaptive,
+            onPressed: _fitToScreen,
+            width: 92,
+          ),
+          _button(
+            icon: Icons.speed,
+            label: 'Más FPS',
+            tooltip: 'Más fluido: hasta 120 FPS',
+            active: quality != null && quality <= _fastQuality,
+            onPressed: () => _setImageMode(_fastQuality),
+            width: 96,
+          ),
+          _button(
+            icon: Icons.high_quality,
+            label: 'Más calidad',
+            tooltip: 'Imagen más nítida',
+            active: quality != null && quality >= kMaxQuality,
+            onPressed: () => _setImageMode(_sharpQuality),
+            width: 118,
+          ),
+        ],
       ),
     );
   }
