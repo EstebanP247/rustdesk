@@ -22,6 +22,7 @@ import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import '../../common/shared_state.dart';
 import './popup_menu.dart';
+import './toolbar_bar_items.dart';
 import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
@@ -819,59 +820,83 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
     }));
 
-    toolbarItems.add(Obx(() {
-      final privacyModeState = PrivacyModeState.find(widget.id);
-      if ((privacyModeState.isEmpty ||
-              allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) &&
-          pi.displaysCount.value > 1) {
-        return _MonitorMenu(
-            id: widget.id,
-            ffi: widget.ffi,
-            edge: edge,
-            setRemoteState: widget.setRemoteState);
-      } else {
-        return Offstage();
-      }
-    }));
-
     final isDefaultConn = widget.ffi.connType == ConnType.defaultConn;
-    // Labels need room; a small window gets the icons and their tooltips.
-    final showLabels =
-        isHorizontal && MediaQuery.of(context).size.width >= 1150;
+    if (!isDefaultConn ||
+        bind.mainGetUserDefaultOption(key: kKeyShowMonitorsToolbar) == 'Y') {
+      toolbarItems.add(Obx(() {
+        final privacyModeState = PrivacyModeState.find(widget.id);
+        if ((privacyModeState.isEmpty ||
+                allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) &&
+            pi.displaysCount.value > 1) {
+          return _MonitorMenu(
+              id: widget.id,
+              ffi: widget.ffi,
+              edge: edge,
+              setRemoteState: widget.setRemoteState);
+        } else {
+          return Offstage();
+        }
+      }));
+    }
+
+    // Names need room; a small window gets the icons and their tooltips.
+    final showLabels = isHorizontal &&
+        MediaQuery.of(context).size.width >= (_showMore ? 1420 : 1180);
+    final showDisplaySettings =
+        bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+            'Y';
     if (isDefaultConn) {
-      toolbarItems.add(_QuickModeButtons(
+      toolbarItems.add(_SettingsMenus(
         id: widget.id,
         ffi: widget.ffi,
+        edge: edge,
         isHorizontal: isHorizontal,
         showLabels: showLabels,
+        showDisplaySettings: showDisplaySettings,
+        setRemoteState: widget.setRemoteState,
+        setFullscreen: _setFullscreen,
       ));
+      toolbarItems.add(BarSeparator(isHorizontal: isHorizontal));
       toolbarItems.add(_QuickActionButtons(
         id: widget.id,
         ffi: widget.ffi,
         isHorizontal: isHorizontal,
-        showLabels: showLabels,
       ));
     }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
-        'Y') {
-      toolbarItems.add(_DisplayMenu(
-        id: widget.id,
-        ffi: widget.ffi,
-        state: widget.state,
-        setFullscreen: _setFullscreen,
-      ));
+    if (!isWeb) {
+      // Visible only during a call, so it must not depend on "Más".
+      toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
     }
     if (isDefaultConn) {
-      toolbarItems.add(_QuickButton(
+      toolbarItems.add(BarSeparator(isHorizontal: isHorizontal));
+      if (!isWeb) {
+        toolbarItems.add(Obx(() {
+          final fullscreen = stateGlobal.fullscreen.isTrue;
+          return BarButton(
+            icon: fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+            tooltip: fullscreen
+                ? 'Salir de pantalla completa'
+                : 'Pantalla completa',
+            onPressed: () => _setFullscreen(!fullscreen),
+          );
+        }));
+      }
+      toolbarItems.add(BarButton(
         icon: _showMore ? Icons.unfold_less : Icons.more_horiz,
-        label: _showMore ? 'Menos' : 'Más',
         tooltip: _showMore ? 'Ocultar opciones' : 'Más opciones',
-        width: 84,
-        showLabel: showLabels,
+        active: _showMore,
         onPressed: () => setState(() => _showMore = !_showMore),
       ));
     }
     if (_showMore || !isDefaultConn) {
+      if (showDisplaySettings) {
+        toolbarItems.add(_DisplayMenu(
+          id: widget.id,
+          ffi: widget.ffi,
+          state: widget.state,
+          setFullscreen: _setFullscreen,
+        ));
+      }
       if (!isWebDesktop) {
         toolbarItems.add(_MobileActionMenu(ffi: widget.ffi));
       }
@@ -885,12 +910,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
       toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
       if (!isWeb) {
-        toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
         toolbarItems.add(_RecordMenu());
       }
     }
-    toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
-    final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
+    final toolbarBorderRadius = BorderRadius.all(Radius.circular(8.0));
     // innerAxis: how the toolbar icons themselves flow.
     // outerAxis: how the toolbar block and the handle stack against each other
     // (perpendicular to the dock edge, so the handle hangs off the interior face).
@@ -903,28 +926,33 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       elevation: _ToolbarTheme.elevation,
       shadowColor: MyTheme.color(context).shadow,
       borderRadius: toolbarBorderRadius,
-      color: Theme.of(context)
-          .menuBarTheme
-          .style
-          ?.backgroundColor
-          ?.resolve(MaterialState.values.toSet()),
-      child: SingleChildScrollView(
-        scrollDirection: innerAxis,
-        child: Theme(
-          data: themeData(),
-          child: _ToolbarTheme.borderWrapper(
-              context,
-              Flex(
-                direction: innerAxis,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  spacer,
-                  ...toolbarItems,
-                  spacer,
-                ],
-              ),
-              toolbarBorderRadius),
-        ),
+      color: barBackground(context),
+      child: Theme(
+        data: themeData(),
+        child: _ToolbarTheme.borderWrapper(
+            context,
+            Flex(
+              direction: innerAxis,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                spacer,
+                Flexible(
+                  child: SingleChildScrollView(
+                    scrollDirection: innerAxis,
+                    child: Flex(
+                      direction: innerAxis,
+                      mainAxisSize: MainAxisSize.min,
+                      children: toolbarItems,
+                    ),
+                  ),
+                ),
+                // Outside the scrolling part: always in sight, however
+                // narrow the window is.
+                _CloseMenu(id: widget.id, ffi: widget.ffi),
+                spacer,
+              ],
+            ),
+            toolbarBorderRadius),
       ),
     );
     final handle = _buildDraggableCollapse(context, edge, isHorizontal);
@@ -977,136 +1005,461 @@ class _PinMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(
-      () => _IconMenuButton(
-        assetName: state.pin ? "assets/pinned.svg" : "assets/unpinned.svg",
-        tooltip: state.pin ? 'Unpin Toolbar' : 'Pin Toolbar',
+      () => BarButton(
+        icon: state.pin ? Icons.push_pin : Icons.push_pin_outlined,
+        tooltip: translate(state.pin ? 'Unpin Toolbar' : 'Pin Toolbar'),
+        active: state.pin,
         onPressed: state.switchPin,
-        color:
-            state.pin ? _ToolbarTheme.blueColor : _ToolbarTheme.inactiveColor,
-        hoverColor: state.pin
-            ? _ToolbarTheme.hoverBlueColor
-            : _ToolbarTheme.hoverInactiveColor,
       ),
     );
   }
 }
 
-/// One-press buttons for the modes used most. Both image modes keep the custom
-/// quality setting, because the preset ones ("Good image quality", "Optimize
-/// reaction time") drop the session to 30 FPS.
-class _QuickModeButtons extends StatefulWidget {
+/// The named drop-down menus: quality, resolution, color, FPS, monitors,
+/// shortcuts and mouse.
+class _SettingsMenus extends StatefulWidget {
   final String id;
   final FFI ffi;
+  final _ToolbarEdge edge;
   final bool isHorizontal;
   final bool showLabels;
-  const _QuickModeButtons({
+  final bool showDisplaySettings;
+  final Function(VoidCallback) setRemoteState;
+  final Function(bool) setFullscreen;
+  const _SettingsMenus({
     Key? key,
     required this.id,
     required this.ffi,
+    required this.edge,
     required this.isHorizontal,
     required this.showLabels,
+    required this.showDisplaySettings,
+    required this.setRemoteState,
+    required this.setFullscreen,
   }) : super(key: key);
 
   @override
-  State<_QuickModeButtons> createState() => _QuickModeButtonsState();
+  State<_SettingsMenus> createState() => _SettingsMenusState();
 }
 
-class _QuickModeButtonsState extends State<_QuickModeButtons> {
-  static const int _fastQuality = 50;
-  static const int _sharpQuality = 150;
+class _SettingsMenusState extends State<_SettingsMenus> {
+  static const String _trueColorOption = 'i444';
+  static const String _realFpsOption = 'show-quality-monitor';
+  // The codec in use before true color needed another one.
+  static const String _codecBeforeTrueColor = 'codec-before-true-color';
 
-  bool _adaptive = false;
-  // The custom quality in use, or null when another image mode is selected.
-  int? _quality;
+  late final ScreenAdjustor _screenAdjustor = ScreenAdjustor(
+    id: widget.id,
+    ffi: widget.ffi,
+    cbExitFullscreen: () => widget.setFullscreen(false),
+  );
 
-  SessionID get _sessionId => widget.ffi.sessionId;
+  ImageChoice _image = const ImageChoice(
+      quality: ImageChoice.fluid, fps: ImageChoice.defaultFps, limited: false);
+  bool _isCustomMode = false;
+  String _viewStyle = '';
+  String _codec = '';
+
+  FFI get _ffi => widget.ffi;
+  PeerInfo get _pi => _ffi.ffiModel.pi;
+  SessionID get _sessionId => _ffi.sessionId;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     _refresh();
   }
 
   Future<void> _refresh() async {
-    final style = await bind.sessionGetViewStyle(sessionId: _sessionId);
-    final mode = await bind.sessionGetImageQuality(sessionId: _sessionId);
-    final quality =
-        await bind.sessionGetCustomImageQuality(sessionId: _sessionId);
-    if (!mounted) return;
-    setState(() {
-      _adaptive = style == kRemoteViewStyleAdaptive;
-      _quality = mode == kRemoteImageQualityCustom &&
-              quality != null &&
-              quality.isNotEmpty
-          ? quality[0]
-          : null;
-    });
-  }
-
-  Future<void> _fitToScreen() async {
-    await bind.sessionSetViewStyle(
-        sessionId: _sessionId, value: kRemoteViewStyleAdaptive);
-    await widget.ffi.canvasModel.updateViewStyle();
-    await _refresh();
-  }
-
-  Future<void> _setImageMode(int quality) async {
-    // Same limits as customImageQualityDialog: a relayed session on the public
-    // server gets neither a higher FPS nor a quality above 100.
+    // Same limits as customImageQualityDialog.
     bool? direct;
     try {
       direct = ConnectionTypeState.find(widget.id).direct.value ==
           ConnectionType.strDirect;
     } catch (_) {}
     final limited = await bind.mainIsUsingPublicServer() && direct != true;
-    final value =
-        limited && quality > kMaxQuality ? kMaxQuality.toInt() : quality;
+    final mode = await bind.sessionGetImageQuality(sessionId: _sessionId);
+    final quality =
+        await bind.sessionGetCustomImageQuality(sessionId: _sessionId);
+    final fps =
+        await bind.sessionGetOption(sessionId: _sessionId, arg: 'custom-fps');
+    final codec = await bind.sessionGetOption(
+        sessionId: _sessionId, arg: kOptionCodecPreference);
+    final viewStyle = await bind.sessionGetViewStyle(sessionId: _sessionId);
+    if (!mounted) return;
+    setState(() {
+      _isCustomMode = mode == kRemoteImageQualityCustom;
+      _image = ImageChoice.read(
+        mode: mode,
+        customQuality:
+            quality != null && quality.isNotEmpty ? quality[0] : null,
+        customFps: fps,
+        limited: limited,
+      );
+      _codec = codec ?? '';
+      _viewStyle = viewStyle ?? '';
+    });
+  }
+
+  VoidCallback _pick(Future<void> Function() action) => () async {
+        _menuDismissCallback(_ffi);
+        await action();
+        await _refresh();
+      };
+
+  Future<void> _setQuality(int quality) async {
+    final fps = _image.fps;
     await bind.sessionSetCustomImageQuality(
-        sessionId: _sessionId, value: value);
-    if (!limited) {
-      await bind.sessionSetCustomFps(
-          sessionId: _sessionId, fps: kMaxFps.toInt());
+        sessionId: _sessionId, value: quality);
+    // Leaving a preset mode: the FPS have to be asked for again.
+    if (!_image.limited) {
+      await bind.sessionSetCustomFps(sessionId: _sessionId, fps: fps);
     }
-    await _refresh();
+  }
+
+  Future<void> _setFps(int fps) async {
+    // The FPS setting is only kept together with a custom quality.
+    if (!_isCustomMode) {
+      await bind.sessionSetCustomImageQuality(
+          sessionId: _sessionId, value: _image.quality);
+    }
+    await bind.sessionSetCustomFps(sessionId: _sessionId, fps: fps);
+  }
+
+  Widget _limitedNote() => const BarNote(
+      'Conexión indirecta: lo máximo aquí es 30 FPS y calidad Alta.');
+
+  List<Widget> _qualityItems() {
+    Widget choice(String title, int quality) => BarChoice(
+          title: title,
+          selected: _image.quality == quality,
+          onPressed: _image.allowsQuality(quality)
+              ? _pick(() => _setQuality(quality))
+              : null,
+        );
+    return [
+      choice('Fluida', ImageChoice.fluid),
+      choice('Alta definición', ImageChoice.high),
+      choice('Ultra alta', ImageChoice.ultra),
+      if (!_image.isPresetQuality)
+        BarChoice(
+          title: 'Personalizada (${_image.quality} %)',
+          selected: true,
+          onPressed: () =>
+              customImageQualityDialog(_sessionId, widget.id, _ffi),
+        ),
+      const BarMenuDivider(),
+      BarAction(
+        title: const Text('Personalizar…'),
+        icon: Icons.tune,
+        onPressed: () {
+          _menuDismissCallback(_ffi);
+          customImageQualityDialog(_sessionId, widget.id, _ffi);
+        },
+      ),
+      if (_image.limited) _limitedNote(),
+    ];
+  }
+
+  List<Widget> _resolutionItems() {
+    Widget view(String title, String style) => BarChoice(
+          title: title,
+          selected: _viewStyle == style,
+          onPressed: _pick(() async {
+            await bind.sessionSetViewStyle(
+                sessionId: _sessionId, value: style);
+            await _ffi.canvasModel.updateViewStyle();
+          }),
+        );
+    return [
+      const BarNote('En tu pantalla'),
+      view('Adaptar a mi pantalla', kRemoteViewStyleAdaptive),
+      view('Tamaño real', kRemoteViewStyleOriginal),
+      const BarMenuDivider(),
+      const BarNote('Resolución del otro equipo'),
+      _ResolutionsMenu(
+        id: widget.id,
+        ffi: _ffi,
+        screenAdjustor: _screenAdjustor,
+        inline: true,
+      ),
+    ];
+  }
+
+  // True color only exists in these two codecs.
+  static bool _hasTrueColor(String? codec) =>
+      codec?.toUpperCase() == 'AV1' || codec?.toUpperCase() == 'VP9';
+
+  bool get _trueColorSaved => bind.sessionGetToggleOptionSync(
+      sessionId: _sessionId, arg: _trueColorOption);
+
+  bool get _trueColor {
+    if (!_trueColorSaved) return false;
+    return _hasTrueColor(_codec) ||
+        ((_codec.isEmpty || _codec == 'auto') &&
+            _hasTrueColor(_ffi.qualityMonitorModel.data.codecFormat));
+  }
+
+  Future<void> _setCodec(String codec) => bind.sessionPeerOption(
+      sessionId: _sessionId, name: kOptionCodecPreference, value: codec);
+
+  Future<void> _setTrueColor(bool on) async {
+    if (on && !_hasTrueColor(_codec)) {
+      var av1 = false;
+      try {
+        final codecs = jsonDecode(
+            await bind.sessionAlternativeCodecs(sessionId: _sessionId));
+        av1 = codecs['av1'] == true;
+      } catch (e) {
+        debugPrint('Failed to read the available codecs: $e');
+      }
+      await bind.sessionPeerOption(
+          sessionId: _sessionId,
+          name: _codecBeforeTrueColor,
+          value: _codec.isEmpty ? 'auto' : _codec);
+      await _setCodec(av1 ? 'av1' : 'vp9');
+    } else if (!on) {
+      final previous = await bind.sessionGetOption(
+          sessionId: _sessionId, arg: _codecBeforeTrueColor);
+      if (previous != null && previous.isNotEmpty) {
+        await _setCodec(previous);
+        await bind.sessionPeerOption(
+            sessionId: _sessionId, name: _codecBeforeTrueColor, value: '');
+      }
+    }
+    if (_trueColorSaved != on) {
+      await bind.sessionToggleOption(
+          sessionId: _sessionId, value: _trueColorOption);
+    }
+    await bind.sessionChangePreferCodec(sessionId: _sessionId);
+  }
+
+  List<Widget> _colorItems() {
+    final trueColor = _trueColor;
+    return [
+      BarChoice(
+        title: 'Normal (4:2:0)',
+        selected: !trueColor,
+        onPressed: _pick(() => _setTrueColor(false)),
+      ),
+      BarChoice(
+        title: 'Color completo (4:4:4)',
+        selected: trueColor,
+        onPressed: _pick(() => _setTrueColor(true)),
+      ),
+      const BarNote('4:4:4 muestra más nítidas las letras de color, '
+          'pero puede bajar los FPS.'),
+    ];
+  }
+
+  List<Widget> _fpsItems() {
+    final showReal = bind.sessionGetToggleOptionSync(
+        sessionId: _sessionId, arg: _realFpsOption);
+    return [
+      ...ImageChoice.fpsChoices.map((fps) => BarChoice(
+            title: '$fps FPS',
+            selected: _image.fps == fps,
+            onPressed:
+                _image.allowsFps(fps) ? _pick(() => _setFps(fps)) : null,
+          )),
+      const BarMenuDivider(),
+      BarSwitch(
+        title: const Text('Mostrar FPS reales'),
+        value: showReal,
+        onChanged: (_) => _pick(() async {
+          await bind.sessionToggleOption(
+              sessionId: _sessionId, value: _realFpsOption);
+          _ffi.qualityMonitorModel.checkShowQualityMonitor(_sessionId);
+        })(),
+      ),
+      if (_image.limited) _limitedNote(),
+    ];
+  }
+
+  List<Widget> _monitorItems(BuildContext context) {
+    final monitors = _MonitorMenu(
+      id: widget.id,
+      ffi: _ffi,
+      edge: widget.edge,
+      setRemoteState: widget.setRemoteState,
+    );
+    final virtualDisplays = getVirtualDisplayMenuChildren(_ffi, widget.id, null);
+    return [
+      const BarNote('Monitor que quieres ver'),
+      Obx(() {
+        final privacy = PrivacyModeState.find(widget.id);
+        if (_pi.displaysCount.value > 1 &&
+            privacy.isNotEmpty &&
+            !allowDisplaySwitchInPrivacyMode(_pi, privacy.value)) {
+          return const BarNote('En modo privado no se puede cambiar.');
+        }
+        return Row(children: monitors.buildMonitorList(context, false));
+      }),
+      if (monitors.supportIndividualWindows && _pi.displays.length > 1) ...[
+        const BarMenuDivider(),
+        monitors.chooseDisplayBehavior(),
+      ],
+      if (virtualDisplays.isNotEmpty) ...[
+        const BarMenuDivider(),
+        const BarNote('Pantallas virtuales'),
+        ...virtualDisplays,
+      ],
+    ];
+  }
+
+  void _pressOnRemote(String key,
+      {bool ctrl = false, bool shift = false, bool win = false}) {
+    // The session swaps Ctrl and Command when that option is on; undo it here
+    // so that the intended keys arrive.
+    final swapped = bind.sessionGetToggleOptionSync(
+        sessionId: _sessionId, arg: 'allow_swap_key');
+    bind.sessionInputKey(
+      sessionId: _sessionId,
+      name: key,
+      down: false,
+      press: true,
+      alt: false,
+      ctrl: swapped ? win : ctrl,
+      shift: shift,
+      command: swapped ? ctrl : win,
+    );
+  }
+
+  List<Widget> _shortcutItems(BuildContext context) {
+    final controls = toolbarControls(context, widget.id, _ffi);
+    Widget? control(String title, String actionId) {
+      for (final item in controls) {
+        if (item.actionId == actionId) {
+          return BarAction(
+            title: Text(title),
+            onPressed: item.onPressed == null
+                ? null
+                : () {
+                    _menuDismissCallback(_ffi);
+                    item.onPressed!();
+                  },
+          );
+        }
+      }
+      return null;
+    }
+
+    Widget keys(String title, VoidCallback press) => BarAction(
+          title: Text(title),
+          onPressed: () {
+            _menuDismissCallback(_ffi);
+            press();
+          },
+        );
+
+    final canControl = _ffi.ffiModel.keyboard && !_ffi.ffiModel.viewOnly;
+    final isWindowsPeer = _pi.platform == kPeerPlatformWindows;
+    final items = <Widget?>[
+      control('Ctrl + Alt + Supr', kShortcutActionSendCtrlAltDel),
+      control('Bloquear pantalla', kShortcutActionInsertLock),
+      if (canControl && isWindowsPeer) ...[
+        keys('Explorador de archivos', () => _pressOnRemote('VK_E', win: true)),
+        keys('Administrador de tareas',
+            () => _pressOnRemote('VK_ESCAPE', ctrl: true, shift: true)),
+        keys('Mostrar el escritorio', () => _pressOnRemote('VK_D', win: true)),
+        keys('Ver ventanas abiertas',
+            () => _pressOnRemote('VK_TAB', win: true)),
+      ],
+      control('Captura de pantalla', kShortcutActionScreenshot),
+      control('Actualizar imagen', kShortcutActionRefresh),
+      control('Reiniciar el otro equipo…', kShortcutActionRestartRemote),
+    ].whereType<Widget>().toList();
+    return items.isEmpty ? const [BarNote('No disponible ahora.')] : items;
+  }
+
+  List<Widget> _mouseItems(BuildContext context) {
+    Widget toggle(TToggleMenu item) => BarSwitch(
+          title: item.child,
+          value: item.value,
+          onChanged: item.onChanged == null
+              ? null
+              : (value) {
+                  _menuDismissCallback(_ffi);
+                  item.onChanged!(value);
+                },
+        );
+    final ffiModel = _ffi.ffiModel;
+    final canBlock = ffiModel.keyboard &&
+        ffiModel.permissions['block_input'] != false &&
+        _pi.platform == kPeerPlatformWindows;
+    return [
+      futureBuilder(
+          future: toolbarCursor(context, widget.id, _ffi),
+          hasData: (data) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: (data as List<TToggleMenu>).map(toggle).toList(),
+              )),
+      ...toolbarKeyboardToggles(_ffi)
+          .where((item) => item.actionId != kShortcutActionToggleSwapCtrlCmd)
+          .map(toggle),
+      if (canBlock)
+        Obx(() {
+          final blocked = BlockInputState.find(widget.id);
+          return BarSwitch(
+            title: const Text('Bloquear ratón y teclado del otro equipo'),
+            value: blocked.value,
+            onChanged: (_) {
+              _menuDismissCallback(_ffi);
+              bind.sessionToggleOption(
+                  sessionId: _sessionId,
+                  value: '${blocked.value ? 'un' : ''}block-input');
+              blocked.value = !blocked.value;
+            },
+          );
+        }),
+      if (ffiModel.keyboard && !ffiModel.viewOnly)
+        BarAction(
+          title: Text(translate('Trackpad speed')),
+          onPressed: () {
+            _menuDismissCallback(_ffi);
+            trackpadSpeedDialog(_sessionId, _ffi);
+          },
+        ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final quality = _quality;
+    // Permissions and peer details arrive after the connection starts.
+    Provider.of<FfiModel>(context);
+    BarMenu menu(IconData icon, String label, String tooltip,
+            List<Widget> children, {bool alwaysNamed = false}) =>
+        BarMenu(
+          icon: icon,
+          label: label,
+          tooltip: tooltip,
+          showLabel: widget.showLabels || (alwaysNamed && widget.isHorizontal),
+          children: children
+              .map((child) => _buildPointerTrackWidget(child, _ffi))
+              .toList(),
+        );
     return MouseRegion(
-      // The menus can change these settings too, so read them again.
+      // Other menus can change these settings too, so read them again.
       onEnter: (_) => _refresh(),
       child: Flex(
         direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _QuickButton(
-            icon: Icons.fit_screen,
-            label: 'Adaptar',
-            tooltip: 'Adaptar a esta pantalla',
-            active: _adaptive,
-            onPressed: _fitToScreen,
-            showLabel: widget.showLabels,
-            width: 92,
-          ),
-          _QuickButton(
-            icon: Icons.speed,
-            label: 'Más FPS',
-            tooltip: 'Más fluido: hasta 120 FPS',
-            active: quality != null && quality <= _fastQuality,
-            onPressed: () => _setImageMode(_fastQuality),
-            showLabel: widget.showLabels,
-            width: 96,
-          ),
-          _QuickButton(
-            icon: Icons.high_quality,
-            label: 'Más calidad',
-            tooltip: 'Imagen más nítida',
-            active: quality != null && quality >= kMaxQuality,
-            onPressed: () => _setImageMode(_sharpQuality),
-            showLabel: widget.showLabels,
-            width: 118,
-          ),
+          if (widget.showDisplaySettings) ...[
+            menu(Icons.high_quality_outlined, 'Calidad', 'Calidad de imagen',
+                _qualityItems()),
+            menu(Icons.monitor, 'Resolución', 'Tamaño y resolución',
+                _resolutionItems()),
+            menu(Icons.palette_outlined, 'Color', 'Color', _colorItems()),
+            menu(Icons.speed, '${_image.fps} FPS', 'Velocidad de fotogramas',
+                _fpsItems(),
+                alwaysNamed: true),
+          ],
+          menu(Icons.view_carousel_outlined, 'Monitores', 'Monitores',
+              _monitorItems(context)),
+          menu(Icons.bolt, 'Atajo', 'Acciones rápidas en el otro equipo',
+              _shortcutItems(context)),
+          menu(Icons.mouse_outlined, 'Ratón', 'Ratón', _mouseItems(context)),
         ],
       ),
     );
@@ -1118,13 +1471,11 @@ class _QuickActionButtons extends StatefulWidget {
   final String id;
   final FFI ffi;
   final bool isHorizontal;
-  final bool showLabels;
   const _QuickActionButtons({
     Key? key,
     required this.id,
     required this.ffi,
     required this.isHorizontal,
-    required this.showLabels,
   }) : super(key: key);
 
   @override
@@ -1133,6 +1484,7 @@ class _QuickActionButtons extends StatefulWidget {
 
 class _QuickActionButtonsState extends State<_QuickActionButtons> {
   static const String _muteOption = 'disable-audio';
+  final GlobalKey _chatKey = GlobalKey();
 
   FFI get _ffi => widget.ffi;
 
@@ -1148,18 +1500,27 @@ class _QuickActionButtonsState extends State<_QuickActionButtons> {
       // Turn off the mode that is on; otherwise start the first one offered.
       final mode =
           modes.firstWhere((m) => m.value == true, orElse: () => modes.first);
-      return _QuickButton(
-        icon: active ? Icons.visibility_off : Icons.visibility,
-        label: 'Privado',
+      return BarButton(
+        icon: active ? Icons.visibility_off : Icons.visibility_off_outlined,
         tooltip: active
-            ? 'Volver a mostrar la pantalla del otro equipo'
-            : 'Ocultar la pantalla del otro equipo',
+            ? 'Modo privado activado: volver a mostrar la pantalla'
+            : 'Modo privado: ocultar la pantalla del otro equipo',
         active: active,
-        width: 96,
-        showLabel: widget.showLabels,
         onPressed: () => mode.onChanged?.call(!active),
       );
     });
+  }
+
+  void _openChat() {
+    final box = _chatKey.currentContext?.findRenderObject() as RenderBox?;
+    Offset? position;
+    if (box != null) {
+      final origin = box.localToGlobal(Offset.zero);
+      position = Offset(origin.dx, origin.dy + _ToolbarTheme.dividerHeight);
+    }
+    _ffi.chatModel
+        .changeCurrentKey(MessageKey(_ffi.id, ChatModel.clientModeID));
+    _ffi.chatModel.toggleChatOverlay(chatInitPos: position);
   }
 
   void _openFiles() {
@@ -1202,92 +1563,32 @@ class _QuickActionButtonsState extends State<_QuickActionButtons> {
         direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
         mainAxisSize: MainAxisSize.min,
         children: [
+          BarButton(
+            key: _chatKey,
+            icon: Icons.chat_bubble_outline,
+            tooltip: 'Chat',
+            onPressed: _openChat,
+          ),
           if (canControl) _privacyButton(context),
           if (ffiModel.permissions['file'] != false)
-            _QuickButton(
+            BarButton(
               icon: Icons.folder_open,
-              label: 'Archivos',
               tooltip: 'Pasar archivos entre los dos equipos',
-              width: 100,
-              showLabel: widget.showLabels,
               onPressed: _openFiles,
             ),
           if (ffiModel.permissions['audio'] != false)
-            _QuickButton(
+            BarButton(
               icon: muted ? Icons.volume_off : Icons.volume_up,
-              label: 'Sonido',
               tooltip: muted ? 'Activar el sonido' : 'Silenciar',
-              active: !muted,
-              width: 92,
-              showLabel: widget.showLabels,
               onPressed: _toggleMute,
             ),
           if (canControl)
-            _QuickButton(
+            BarButton(
               icon: Icons.lock_outline,
-              label: 'Bloquear y salir',
-              tooltip: 'Bloquear el otro equipo y cerrar la conexión',
-              width: 144,
-              showLabel: widget.showLabels,
+              tooltip: 'Bloquear el otro equipo y salir',
               onPressed: _lockAndLeave,
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// A toolbar button that shows its name next to the icon.
-class _QuickButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String tooltip;
-  final bool active;
-  final bool showLabel;
-  final double width;
-  final VoidCallback onPressed;
-  const _QuickButton({
-    Key? key,
-    required this.icon,
-    required this.label,
-    required this.tooltip,
-    required this.width,
-    required this.showLabel,
-    required this.onPressed,
-    this.active = false,
-  }) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    final buttonWidth = showLabel ? width : _ToolbarTheme.buttonSize;
-    return _IconMenuButton(
-      tooltip: tooltip,
-      color: active ? Colors.green[700]! : _ToolbarTheme.blueColor,
-      hoverColor: active ? Colors.green[800]! : _ToolbarTheme.hoverBlueColor,
-      onPressed: onPressed,
-      width: buttonWidth,
-      icon: SizedBox(
-        width: buttonWidth,
-        height: _ToolbarTheme.buttonSize,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: Colors.white, size: 18),
-            if (showLabel) ...[
-              const SizedBox(width: 5),
-              Text(
-                label,
-                maxLines: 1,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  height: 1.1,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }
@@ -2559,12 +2860,15 @@ class _ResolutionsMenu extends StatefulWidget {
   final String id;
   final FFI ffi;
   final ScreenAdjustor screenAdjustor;
+  // Show the choices directly instead of behind a submenu.
+  final bool inline;
 
   _ResolutionsMenu({
     Key? key,
     required this.id,
     required this.ffi,
     required this.screenAdjustor,
+    this.inline = false,
   }) : super(key: key);
 
   @override
@@ -2618,11 +2922,18 @@ class _ResolutionsMenuState extends State<_ResolutionsMenu> {
     final visible = ffiModel.keyboard &&
         (isVirtualDisplay || resolutions.length > 1) &&
         pi.currentDisplay != kAllDisplayValue;
-    if (!visible) return Offstage();
+    if (!visible) {
+      return widget.inline
+          ? const BarNote('El otro equipo no permite cambiarla.')
+          : Offstage();
+    }
     final showOriginalBtn =
         ffiModel.isOriginalResolutionSet && !ffiModel.isOriginalResolution;
     final showFitLocalBtn = !_isRemoteResolutionFitLocal();
     _setGroupValue();
+    if (widget.inline) {
+      return _buildInline(showOriginalBtn, showFitLocalBtn);
+    }
     return _SubmenuButton(
       ffi: widget.ffi,
       menuChildren: <Widget>[
@@ -2633,6 +2944,46 @@ class _ResolutionsMenuState extends State<_ResolutionsMenu> {
           ] +
           _supportedResolutionMenuButtons(),
       child: Text(translate("Resolution")),
+    );
+  }
+
+  Widget _buildInline(bool showOriginalBtn, bool showFitLocalBtn) {
+    final display = pi.tryGetDisplayIfNotAllDisplay();
+    final local = _getBestFitResolution();
+    void apply(int width, int height) {
+      _menuDismissCallback(ffi);
+      _onChanged('${width}x$height');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showOriginalBtn &&
+            display != null &&
+            resolutions.any((e) =>
+                e.width == display.originalWidth &&
+                e.height == display.originalHeight))
+          BarChoice(
+            selected: false,
+            title: 'Por defecto '
+                '(${display.originalWidth} x ${display.originalHeight})',
+            onPressed: () =>
+                apply(display.originalWidth, display.originalHeight),
+          ),
+        if (showFitLocalBtn && local != null)
+          BarChoice(
+            selected: false,
+            title: 'Igual que mi pantalla '
+                '(${local.width} x ${local.height})',
+            onPressed: () => apply(local.width, local.height),
+          ),
+        ...resolutions.map((e) => BarChoice(
+              selected: _groupValue == '${e.width}x${e.height}',
+              title: '${e.width} x ${e.height}'
+                  '${e.width == 3840 && e.height == 2160 ? ' (4K)' : ''}',
+              onPressed: () => apply(e.width, e.height),
+            )),
+      ],
     );
   }
 
@@ -3348,17 +3699,16 @@ class _CloseMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _IconMenuButton(
-      assetName: 'assets/close.svg',
-      tooltip: 'Close',
+    return BarButton(
+      icon: Icons.link_off,
+      tooltip: 'Desconectar',
+      danger: true,
       onPressed: () async {
         if (await showConnEndAuditDialogCloseCanceled(ffi: ffi)) {
           return;
         }
         closeConnection(id: id);
       },
-      color: _ToolbarTheme.redColor,
-      hoverColor: _ToolbarTheme.hoverRedColor,
     );
   }
 }
@@ -3398,10 +3748,19 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
   @override
   Widget build(BuildContext context) {
     assert(widget.assetName != null || widget.icon != null);
+    // Icons drawn from a file are flat, like the rest of the bar; the ones that
+    // bring their own drawing keep the filled background.
+    final flat = widget.icon == null;
+    final tint = widget.color == _ToolbarTheme.redColor
+        ? widget.color
+        : barForeground(context);
+    final background = flat
+        ? (hover ? barHoverColor(context) : Colors.transparent)
+        : (hover ? widget.hoverColor : widget.color);
     final icon = widget.icon ??
         SvgPicture.asset(
           widget.assetName!,
-          colorFilter: ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
           width: _ToolbarTheme.buttonSize,
           height: _ToolbarTheme.buttonSize,
         );
@@ -3425,7 +3784,7 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
                     decoration: BoxDecoration(
                       borderRadius:
                           BorderRadius.circular(_ToolbarTheme.iconRadius),
-                      color: hover ? widget.hoverColor : widget.color,
+                      color: background,
                     ),
                     child: icon)),
           )),
@@ -3483,10 +3842,19 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
   @override
   Widget build(BuildContext context) {
     assert(widget.svg != null || widget.icon != null);
+    // Icons drawn from a file are flat, like the rest of the bar; the ones that
+    // bring their own drawing keep the filled background.
+    final flat = widget.icon == null;
+    final tint = widget.color == _ToolbarTheme.redColor
+        ? widget.color
+        : barForeground(context);
+    final background = flat
+        ? (hover ? barHoverColor(context) : Colors.transparent)
+        : (hover ? widget.hoverColor : widget.color);
     final icon = widget.icon ??
         SvgPicture.asset(
           widget.svg!,
-          colorFilter: ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
           width: _ToolbarTheme.buttonSize,
           height: _ToolbarTheme.buttonSize,
         );
@@ -3508,7 +3876,7 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
                         decoration: BoxDecoration(
                           borderRadius:
                               BorderRadius.circular(_ToolbarTheme.iconRadius),
-                          color: hover ? widget.hoverColor : widget.color,
+                          color: background,
                         ),
                         child: icon))),
             menuChildren: widget
