@@ -1056,6 +1056,11 @@ pub fn event_to_key_events(
         _ => {}
     }
 
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    if let Some(key_events) = mac_line_jump(peer.as_str(), event, keyboard_mode) {
+        return key_events;
+    }
+
     let mut key_event = KeyEvent::new();
     key_event.mode = keyboard_mode.into();
 
@@ -1087,6 +1092,83 @@ pub fn event_to_key_events(
         }
     }
     key_events
+}
+
+/// Cmd+arrows as on a Mac, for a Windows peer with Cmd and Ctrl swapped:
+/// left/right go to the start/end of the line and up/down to the start/end of
+/// the document. Without this they arrive as Ctrl+arrows, which move by words.
+///
+/// The whole tap is sent on the press, and the release of the arrow is dropped,
+/// so no key is left held on the peer.
+#[cfg(all(target_os = "macos", feature = "flutter"))]
+fn mac_line_jump(peer: &str, event: &Event, keyboard_mode: KeyboardMode) -> Option<Vec<KeyEvent>> {
+    lazy_static::lazy_static! {
+        static ref JUMPED: Mutex<std::collections::HashSet<Key>> = Default::default();
+    }
+    let (arrow, down) = match event.event_type {
+        EventType::KeyPress(key) => (key, true),
+        EventType::KeyRelease(key) => (key, false),
+        _ => return None,
+    };
+    let (target, whole_document) = match arrow {
+        Key::LeftArrow => (Key::Home, false),
+        Key::RightArrow => (Key::End, false),
+        Key::UpArrow => (Key::Home, true),
+        Key::DownArrow => (Key::End, true),
+        _ => return None,
+    };
+    if !down {
+        return JUMPED.lock().unwrap().remove(&arrow).then(Vec::new);
+    }
+    if peer != OS_LOWER_WINDOWS
+        || !matches!(keyboard_mode, KeyboardMode::Map | KeyboardMode::Translate)
+    {
+        return None;
+    }
+    let held: Vec<Key> = {
+        let state = MODIFIERS_STATE.lock().unwrap();
+        let is_held = |key: &Key| state.get(key).copied().unwrap_or(false);
+        if [Key::ControlLeft, Key::ControlRight, Key::Alt, Key::AltGr]
+            .iter()
+            .any(|key| is_held(key))
+        {
+            return None;
+        }
+        [Key::MetaLeft, Key::MetaRight]
+            .into_iter()
+            .filter(|key| is_held(key))
+            .collect()
+    };
+    // Unswapped, Cmd is the Windows key and Win+arrows snap windows: leave them.
+    if held.is_empty()
+        || !flutter::get_cur_session()
+            .map(|s| s.get_toggle_option("allow_swap_key".to_string()))
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    let key_event = |key: Key, down: bool| -> Option<KeyEvent> {
+        let mut key_event = KeyEvent::new();
+        key_event.mode = keyboard_mode.into();
+        key_event.down = down;
+        key_event.set_chr(rdev::win_scancode_from_key(key)?);
+        Some(key_event)
+    };
+    let mut key_events = Vec::new();
+    if !whole_document {
+        for key in &held {
+            key_events.push(key_event(*key, false)?);
+        }
+    }
+    key_events.push(key_event(target, true)?);
+    key_events.push(key_event(target, false)?);
+    if !whole_document {
+        for key in &held {
+            key_events.push(key_event(*key, true)?);
+        }
+    }
+    JUMPED.lock().unwrap().insert(arrow);
+    Some(key_events)
 }
 
 pub fn send_key_event(key_event: &KeyEvent) {

@@ -281,6 +281,46 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
+  /// One-press "connect" and "files" on every card.
+  Widget _quickConnectRow(BuildContext context, Peer peer) {
+    Widget button(
+        IconData icon, String label, Color color, VoidCallback onPressed) {
+      return Expanded(
+        child: ElevatedButton.icon(
+          onPressed: onPressed,
+          icon: Icon(icon, size: 16, color: Colors.white),
+          label: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: color,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(0, 32),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      color: Theme.of(context).colorScheme.background,
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+      child: Row(
+        children: [
+          button(Icons.desktop_windows, 'Conectar', MyTheme.accent,
+              () => widget.connect(context, peer.id)),
+          const SizedBox(width: 8),
+          button(Icons.folder_open, 'Archivos', Colors.blueGrey,
+              () => connectInPeerTab(context, peer, widget.tab,
+                  isFileTransfer: true)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPeerCard(
       BuildContext context, Peer peer, Rx<BoxDecoration?> deco) {
     hideUsernameOnCard ??=
@@ -379,7 +419,8 @@ class _PeerCardState extends State<_PeerCard>
                       checkBoxOrActionMoreLandscape(peer, isTile: false),
                     ],
                   ).paddingSymmetric(horizontal: 12.0),
-                )
+                ),
+                if (!isWeb) _quickConnectRow(context, peer),
               ],
             ),
           ),

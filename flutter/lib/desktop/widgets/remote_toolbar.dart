@@ -460,6 +460,9 @@ class RemoteToolbar extends StatefulWidget {
 }
 
 class _RemoteToolbarState extends State<RemoteToolbar> {
+  // Seldom used menus stay folded behind the "Más" button.
+  bool _showMore = false;
+
   late Debouncer<int> _debouncerHide;
   bool _isCursorOverImage = false;
   final _fraction = 0.5.obs;
@@ -804,14 +807,6 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
     final List<Widget> toolbarItems = [];
     toolbarItems.add(_PinMenu(state: widget.state));
-    // Quick buttons: fit to this screen, more FPS, better quality.
-    if (widget.ffi.connType == ConnType.defaultConn) {
-      toolbarItems.add(_QuickModeButtons(
-        id: widget.id,
-        ffi: widget.ffi,
-        isHorizontal: isHorizontal,
-      ));
-    }
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
@@ -823,9 +818,6 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         return const Offstage();
       }
     }));
-    if (!isWebDesktop) {
-      toolbarItems.add(_MobileActionMenu(ffi: widget.ffi));
-    }
 
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
@@ -842,8 +834,24 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       }
     }));
 
-    toolbarItems
-        .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+    final isDefaultConn = widget.ffi.connType == ConnType.defaultConn;
+    // Labels need room; a small window gets the icons and their tooltips.
+    final showLabels =
+        isHorizontal && MediaQuery.of(context).size.width >= 1150;
+    if (isDefaultConn) {
+      toolbarItems.add(_QuickModeButtons(
+        id: widget.id,
+        ffi: widget.ffi,
+        isHorizontal: isHorizontal,
+        showLabels: showLabels,
+      ));
+      toolbarItems.add(_QuickActionButtons(
+        id: widget.id,
+        ffi: widget.ffi,
+        isHorizontal: isHorizontal,
+        showLabels: showLabels,
+      ));
+    }
     if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
         'Y') {
       toolbarItems.add(_DisplayMenu(
@@ -853,17 +861,34 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         setFullscreen: _setFullscreen,
       ));
     }
-    // Do not show keyboard for camera connection type.
-    if (widget.ffi.connType == ConnType.defaultConn &&
-        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
-            'Y') {
-      toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
+    if (isDefaultConn) {
+      toolbarItems.add(_QuickButton(
+        icon: _showMore ? Icons.unfold_less : Icons.more_horiz,
+        label: _showMore ? 'Menos' : 'Más',
+        tooltip: _showMore ? 'Ocultar opciones' : 'Más opciones',
+        width: 84,
+        showLabel: showLabels,
+        onPressed: () => setState(() => _showMore = !_showMore),
+      ));
     }
-    toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
-    if (!isWeb) {
-      toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
+    if (_showMore || !isDefaultConn) {
+      if (!isWebDesktop) {
+        toolbarItems.add(_MobileActionMenu(ffi: widget.ffi));
+      }
+      toolbarItems.add(
+          _ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+      // Do not show keyboard for camera connection type.
+      if (isDefaultConn &&
+          bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
+              'Y') {
+        toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
+      }
+      toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
+      if (!isWeb) {
+        toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
+        toolbarItems.add(_RecordMenu());
+      }
     }
-    if (!isWeb) toolbarItems.add(_RecordMenu());
     toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
     final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
     // innerAxis: how the toolbar icons themselves flow.
@@ -973,11 +998,13 @@ class _QuickModeButtons extends StatefulWidget {
   final String id;
   final FFI ffi;
   final bool isHorizontal;
+  final bool showLabels;
   const _QuickModeButtons({
     Key? key,
     required this.id,
     required this.ffi,
     required this.isHorizontal,
+    required this.showLabels,
   }) : super(key: key);
 
   @override
@@ -1043,31 +1070,210 @@ class _QuickModeButtonsState extends State<_QuickModeButtons> {
     await _refresh();
   }
 
-  Widget _button({
-    required IconData icon,
-    required String label,
-    required String tooltip,
-    required bool active,
-    required VoidCallback onPressed,
-    required double width,
-  }) {
-    final color = active ? Colors.green[700]! : _ToolbarTheme.blueColor;
-    final hoverColor =
-        active ? Colors.green[800]! : _ToolbarTheme.hoverBlueColor;
+  @override
+  Widget build(BuildContext context) {
+    final quality = _quality;
+    return MouseRegion(
+      // The menus can change these settings too, so read them again.
+      onEnter: (_) => _refresh(),
+      child: Flex(
+        direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _QuickButton(
+            icon: Icons.fit_screen,
+            label: 'Adaptar',
+            tooltip: 'Adaptar a esta pantalla',
+            active: _adaptive,
+            onPressed: _fitToScreen,
+            showLabel: widget.showLabels,
+            width: 92,
+          ),
+          _QuickButton(
+            icon: Icons.speed,
+            label: 'Más FPS',
+            tooltip: 'Más fluido: hasta 120 FPS',
+            active: quality != null && quality <= _fastQuality,
+            onPressed: () => _setImageMode(_fastQuality),
+            showLabel: widget.showLabels,
+            width: 96,
+          ),
+          _QuickButton(
+            icon: Icons.high_quality,
+            label: 'Más calidad',
+            tooltip: 'Imagen más nítida',
+            active: quality != null && quality >= kMaxQuality,
+            onPressed: () => _setImageMode(_sharpQuality),
+            showLabel: widget.showLabels,
+            width: 118,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Actions people reach for during a session, one press each.
+class _QuickActionButtons extends StatefulWidget {
+  final String id;
+  final FFI ffi;
+  final bool isHorizontal;
+  final bool showLabels;
+  const _QuickActionButtons({
+    Key? key,
+    required this.id,
+    required this.ffi,
+    required this.isHorizontal,
+    required this.showLabels,
+  }) : super(key: key);
+
+  @override
+  State<_QuickActionButtons> createState() => _QuickActionButtonsState();
+}
+
+class _QuickActionButtonsState extends State<_QuickActionButtons> {
+  static const String _muteOption = 'disable-audio';
+
+  FFI get _ffi => widget.ffi;
+
+  Widget _privacyButton(BuildContext context) {
+    final state = PrivacyModeState.find(widget.id);
+    return Obx(() {
+      final active = state.value.isNotEmpty;
+      final modes = toolbarPrivacyMode(state, context, widget.id, _ffi);
+      if (!_ffi.ffiModel.pi.features.privacyMode && !active) {
+        return const Offstage();
+      }
+      if (modes.isEmpty) return const Offstage();
+      // Turn off the mode that is on; otherwise start the first one offered.
+      final mode =
+          modes.firstWhere((m) => m.value == true, orElse: () => modes.first);
+      return _QuickButton(
+        icon: active ? Icons.visibility_off : Icons.visibility,
+        label: 'Privado',
+        tooltip: active
+            ? 'Volver a mostrar la pantalla del otro equipo'
+            : 'Ocultar la pantalla del otro equipo',
+        active: active,
+        width: 96,
+        showLabel: widget.showLabels,
+        onPressed: () => mode.onChanged?.call(!active),
+      );
+    });
+  }
+
+  void _openFiles() {
+    final sessionId = _ffi.sessionId;
+    connect(
+      context,
+      widget.id,
+      loginMethod: bind.sessionGetCommonSync(
+              sessionId: sessionId, key: 'login_method', param: '') ??
+          '',
+      isFileTransfer: true,
+      connToken: bind.sessionGetConnToken(sessionId: sessionId),
+    );
+  }
+
+  Future<void> _toggleMute() async {
+    await bind.sessionToggleOption(
+        sessionId: _ffi.sessionId, value: _muteOption);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _lockAndLeave() async {
+    if (await showConnEndAuditDialogCloseCanceled(ffi: _ffi)) return;
+    await bind.sessionLockScreen(sessionId: _ffi.sessionId);
+    // Let the lock request go out before the connection is closed.
+    await Future.delayed(const Duration(milliseconds: 500));
+    closeConnection(id: widget.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ffiModel = Provider.of<FfiModel>(context);
+    final canControl = ffiModel.keyboard && !ffiModel.viewOnly;
+    final muted = bind.sessionGetToggleOptionSync(
+        sessionId: _ffi.sessionId, arg: _muteOption);
+    return MouseRegion(
+      // The menus can change the sound too, so read it again.
+      onEnter: (_) => setState(() {}),
+      child: Flex(
+        direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (canControl) _privacyButton(context),
+          if (ffiModel.permissions['file'] != false)
+            _QuickButton(
+              icon: Icons.folder_open,
+              label: 'Archivos',
+              tooltip: 'Pasar archivos entre los dos equipos',
+              width: 100,
+              showLabel: widget.showLabels,
+              onPressed: _openFiles,
+            ),
+          if (ffiModel.permissions['audio'] != false)
+            _QuickButton(
+              icon: muted ? Icons.volume_off : Icons.volume_up,
+              label: 'Sonido',
+              tooltip: muted ? 'Activar el sonido' : 'Silenciar',
+              active: !muted,
+              width: 92,
+              showLabel: widget.showLabels,
+              onPressed: _toggleMute,
+            ),
+          if (canControl)
+            _QuickButton(
+              icon: Icons.lock_outline,
+              label: 'Bloquear y salir',
+              tooltip: 'Bloquear el otro equipo y cerrar la conexión',
+              width: 144,
+              showLabel: widget.showLabels,
+              onPressed: _lockAndLeave,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A toolbar button that shows its name next to the icon.
+class _QuickButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final bool active;
+  final bool showLabel;
+  final double width;
+  final VoidCallback onPressed;
+  const _QuickButton({
+    Key? key,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.width,
+    required this.showLabel,
+    required this.onPressed,
+    this.active = false,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final buttonWidth = showLabel ? width : _ToolbarTheme.buttonSize;
     return _IconMenuButton(
       tooltip: tooltip,
-      color: color,
-      hoverColor: hoverColor,
+      color: active ? Colors.green[700]! : _ToolbarTheme.blueColor,
+      hoverColor: active ? Colors.green[800]! : _ToolbarTheme.hoverBlueColor,
       onPressed: onPressed,
-      width: widget.isHorizontal ? width : null,
+      width: buttonWidth,
       icon: SizedBox(
-        width: widget.isHorizontal ? width : _ToolbarTheme.buttonSize,
+        width: buttonWidth,
         height: _ToolbarTheme.buttonSize,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(icon, color: Colors.white, size: 18),
-            if (widget.isHorizontal) ...[
+            if (showLabel) ...[
               const SizedBox(width: 5),
               Text(
                 label,
@@ -1082,45 +1288,6 @@ class _QuickModeButtonsState extends State<_QuickModeButtons> {
             ],
           ],
         ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final quality = _quality;
-    return MouseRegion(
-      // The menus can change these settings too, so read them again.
-      onEnter: (_) => _refresh(),
-      child: Flex(
-        direction: widget.isHorizontal ? Axis.horizontal : Axis.vertical,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _button(
-            icon: Icons.fit_screen,
-            label: 'Adaptar',
-            tooltip: 'Adaptar a esta pantalla',
-            active: _adaptive,
-            onPressed: _fitToScreen,
-            width: 92,
-          ),
-          _button(
-            icon: Icons.speed,
-            label: 'Más FPS',
-            tooltip: 'Más fluido: hasta 120 FPS',
-            active: quality != null && quality <= _fastQuality,
-            onPressed: () => _setImageMode(_fastQuality),
-            width: 96,
-          ),
-          _button(
-            icon: Icons.high_quality,
-            label: 'Más calidad',
-            tooltip: 'Imagen más nítida',
-            active: quality != null && quality >= kMaxQuality,
-            onPressed: () => _setImageMode(_sharpQuality),
-            width: 118,
-          ),
-        ],
       ),
     );
   }
